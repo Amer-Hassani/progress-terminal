@@ -312,7 +312,29 @@ def activity_lines(act, t0, cols, now):
     return out
 
 
-def agents_head(j, agent_rows, ended, moving, cols, now):
+def ktok(n):
+    """1234 -> '1.2k', 1234567 -> '1.23M'."""
+    n = int(n or 0)
+    if n < 1000:
+        return str(n)
+    if n < 999500:
+        return ('%.1fk' % (n / 1000.0)).replace('.0k', 'k')
+    if n < 999500000:
+        return '%.2fM' % (n / 1e6)
+    return '%.2fB' % (n / 1e9)
+
+
+def tokens_line(t):
+    """TOKENS line of a job: the total, then what it is made of (cache reads are re-read context, billed cheaper)."""
+    total = sum(t)
+    if not total:
+        return None
+    i, o, cw, cr = t
+    return '  %sTOKENS%s  %s%s%s  %sout %s · in %s · cache write %s · cache read %s%s' % (
+        B, R0, B, ktok(total), R0, D, ktok(o), ktok(i), ktok(cw), ktok(cr), R0)
+
+
+def agents_head(j, agent_rows, ended, moving, cols, now, tok=None):
     """AGENTS heading plus A0, the main chat: the AI in this chat is an agent too, so it is counted and shown with
     its model and effort like every other agent."""
     mn = j.get('main') if not ended else None
@@ -333,7 +355,9 @@ def agents_head(j, agent_rows, ended, moving, cols, now):
     if mn:
         mark = (Y if moving else D) + '▸' + R0 if main_on else D + '·' + R0
         state = ('working' if moving else 'thinking') if main_on else 'waiting for background work'
-        out.append('  %s %3s %s%s%s  %s%s · %s%s' % (mark, 'A0.', B, 'Main chat', R0, D, state, fmt(now - j.get('t0', now)), R0))
+        mt = sum((tok or {}).get('main') or [])
+        out.append('  %s %3s %s%s%s  %s%s · %s%s%s' % (mark, 'A0.', B, 'Main chat', R0, D, state, fmt(now - j.get('t0', now)),
+                                                   (' · %s tokens' % ktok(mt)) if mt else '', R0))
         out.append('       ' + CY + spec(mn)[:max(0, cols - 10)] + R0 + D + ' · this chat' + R0)
     return out
 
@@ -341,6 +365,7 @@ def agents_head(j, agent_rows, ended, moving, cols, now):
 def section(j, cols, W, now):
     j = scrub(j)
     out = []
+    tok = core.job_tokens(j)
     steps = list(j.get('steps', []))
     plain = len(steps)
     for a in j.get('agents', []):
@@ -349,7 +374,7 @@ def section(j, cols, W, now):
                       'detail': 'stopped without a report' if a.get('stopped') else '', 'stopped': a.get('stopped'),
                       'spec': info, 'tasks': task_line(a), 'agent': True,
                       'act': (j.get('acts') or {}).get(a.get('aid') or a.get('id') or '') if not a.get('done') else None,
-                      't0': a.get('t0'),
+                      't0': a.get('t0'), 'tok': sum(tok['agents'].get(a.get('aid') or a.get('id') or '', [])),
                       'key': 'agent:%s:%s' % (a['name'], a.get('t0'))})
     ended = j.get('end')
     el = (ended or now) - j.get('t0', now)
@@ -377,6 +402,9 @@ def section(j, cols, W, now):
         out.append('%s%s%s  %swaiting for background work · %s%s' % (B, j['title'], R0, D, fmt(el), R0))
     else:
         out.append('%s%s%s  %s%s%s' % (B, j['title'], R0, D, fmt(el), R0))
+    tl = tokens_line(tok['all'])
+    if tl:
+        out.append(tl)
     if steps:
         tw = sum(s.get('w', 1) for s in steps) or 1
         real = sum(s['pct'] * s.get('w', 1) for s in steps) / tw
@@ -408,11 +436,13 @@ def section(j, cols, W, now):
         for i in order:
             if not head_done and agent_rows and (i is None or i > plain):
                 head_done = True
-                out += agents_head(j, agent_rows, ended, moving, cols, now)
+                out += agents_head(j, agent_rows, ended, moving, cols, now, tok)
             if i is None:
                 nst = sum(1 for k in finished if steps[k - 1].get('stopped'))
-                out.append('  %s✔%s %s%d agents done%s · press a to list them%s' % (
-                    G, R0, D, len(finished), (' (%d stopped without a report)' % nst) if nst else '', R0))
+                ft = sum(steps[k - 1].get('tok') or 0 for k in finished)
+                out.append('  %s✔%s %s%d agents done%s%s · press a to list them%s' % (
+                    G, R0, D, len(finished), (' (%d stopped without a report)' % nst) if nst else '',
+                    (' · %s tokens' % ktok(ft)) if ft else '', R0))
                 continue
             s = steps[i - 1]
             done = s['pct'] >= 100 and shown[i - 1] >= 99.9995
@@ -427,6 +457,10 @@ def section(j, cols, W, now):
             if ended and not done:
                 detail = 'not finished' + (' · ' + detail.replace('(not finished)', '').strip() if detail.strip(' ()') and 'not finished' not in detail else '')
             spec_txt = s.get('spec') if s.get('agent') else ''
+            if s.get('tok'):
+                detail = (detail + ' · ' if detail else '') + '%s tokens' % ktok(s['tok'])
+            if done and s.get('tok') and not s.get('stopped'):
+                out.append('       ' + D + ('%s tokens' % ktok(s['tok']))[:max(0, cols - 10)] + R0)
             if (detail or spec_txt) and (not done or s.get('stopped')):
                 room = max(0, cols - 10)
                 head = (spec_txt or '')[:room]
@@ -437,12 +471,12 @@ def section(j, cols, W, now):
             if s.get('agent') and not done and not ended:
                 out += activity_lines(s.get('act'), s.get('t0'), cols, now)
         if not head_done:
-            out += agents_head(j, agent_rows, ended, moving, cols, now)
+            out += agents_head(j, agent_rows, ended, moving, cols, now, tok)
     elif not ended:
         out.append('  %s%d actions%s' % (D, j.get('actions', 0), R0))
         if doing:
             out.append('  ' + (D if moving else Y) + 'now: ' + doing[:cols - 9] + R0)
-        out += agents_head(j, j.get('agents', []), ended, moving, cols, now)
+        out += agents_head(j, j.get('agents', []), ended, moving, cols, now, tok)
     else:
         out.append('  %s%d actions%s' % (D, j.get('actions', 0), R0))
     out += bg_lines(j, cols, W, now)
@@ -691,6 +725,11 @@ def main():
                       key=lambda j: (bool(j.get('waiting')), -j.get('t0', 0)))
         done = sorted((j for j in jobs if j.get('end')), key=lambda j: -j['end'])
         lines = []
+        day0 = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
+        today = [j for j in jobs if j.get('t0', 0) >= day0]
+        tday = sum(sum(core.job_tokens(j)['all']) for j in today)
+        if tday:
+            lines += [D + 'Tokens today: ' + R0 + B + ktok(tday) + R0 + D + ' in %d job%s' % (len(today), '' if len(today) == 1 else 's') + R0, '']
         for j in live:
             lines += safe_section(j, cols, W, now) + ['']
         if not live:

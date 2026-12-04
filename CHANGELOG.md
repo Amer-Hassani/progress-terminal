@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.14
+
+- Tokens. Every task shows a TOKENS line: the total it spent, then output, input, cache write and cache read. The main chat (A0) and every agent show their own count on their row, the folded "agents done" line shows what the finished agents spent, and the top of the terminal shows today's total. The numbers come from Claude Code's own transcripts on your machine: each answer is counted once, only new lines are read, and an agent you message again in a later task is not counted twice.
+
 ## 0.1.13
 
 - The AI in the chat itself is shown as an agent: row A0 "Main chat" in the AGENTS block, with its model and effort (for example "Opus 5.5 · medium effort · this chat"). It counts in "N running" and in the list by model, and it shows even when no other agent was launched.

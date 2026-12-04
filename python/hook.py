@@ -136,6 +136,52 @@ def main_spec(j, d):
                  'effort': eff or settings_effort(mid) or m.get('effort') or 'default effort', 't': time.time()}
 
 
+def tok_main(j, d):
+    """The main chat's tokens since this job began (the prompt that started it), read from the session transcript."""
+    tp = d.get('transcript_path') or ''
+    if not tp.endswith('.jsonl'):
+        return
+    t = j.setdefault('tok', {})
+    st = t.get('main')
+    if not st:
+        off = core.session(j.get('sid')).get('tok_off')
+        st = t['main'] = core.tok_new(off if isinstance(off, int) else core.file_size(tp))
+    core.tok_read(tp, st, side=False)
+
+
+AID = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+
+
+def tok_agent(j, aid, d, path=None):
+    """One agent's tokens, from its own transcript (subagents/agent-<id>.jsonl next to the session's)."""
+    aid = str(aid or '')
+    tp = d.get('transcript_path') or ''
+    if not AID.match(aid):
+        return
+    if not (path and str(path).endswith('agent-%s.jsonl' % aid)):
+        if not tp.endswith('.jsonl'):
+            return
+        path = os.path.join(tp[:-6], 'subagents', 'agent-%s.jsonl' % aid)
+    ags = j.setdefault('tok', {}).setdefault('agents', {})
+    st = ags.get(aid)
+    if not st:
+        # an agent this session already counted in an earlier job (a message to it later): go on from there
+        off = 0
+        for o in core.all_jobs():
+            if o.get('sid') == j.get('sid') and o.get('id') != j.get('id'):
+                prev = ((o.get('tok') or {}).get('agents') or {}).get(aid)
+                if prev:
+                    off = max(off, int(prev.get('off') or 0))
+        st = ags[aid] = core.tok_new(off)
+    core.tok_read(path, st)
+
+
+def tok_all(j, d):
+    tok_main(j, d)
+    for aid in list(((j.get('tok') or {}).get('agents') or {}).keys()):
+        tok_agent(j, aid, d)
+
+
 def spec_by_id(aid, hook):
     """An agent launched earlier (another prompt, or before model and effort were recorded): its type from
     Claude Code's own record of it, the model it really answered with, the effort from its file."""
@@ -190,7 +236,7 @@ def main(d):
         if any(m in p[:400] for m in NOT_A_PROMPT):
             return
         first = next((l for l in p.splitlines() if l.strip() and not l.lstrip().startswith('<')), '')
-        core.set_session_title(sid, core.short(first, 60) or 'Working')
+        core.set_session_title(sid, core.short(first, 60) or 'Working', tok_off=core.file_size(d.get('transcript_path')))
         local_event(ev, d, None)
         return
     if ev == 'SubagentStop':
@@ -201,6 +247,7 @@ def main(d):
                     agents_stopped(j, d, ev)
                 close_orphans(j)
                 bg_stopped(j, d, ev)
+                tok_agent(j, d.get('agent_id'), d, d.get('agent_transcript_path'))
                 j['ev_t'] = time.time()
                 if j.get('waiting') and not core.busy(j):
                     core.finish(j)
@@ -226,6 +273,7 @@ def main(d):
                         r['agent'] = str(d.get('agent_id') or '')
                         r['agent_type'] = str(d.get('agent_type') or '')
                     agent_activity(j, d, action(tool, ti))
+                    tok_agent(j, d.get('agent_id'), d)
                     j['ev_t'] = time.time()
                     core.save(j)
         elif ev in ('PostToolUse', 'PostToolUseFailure') and tool in BG_TOOLS:
@@ -247,6 +295,7 @@ def main(d):
             j['tool'] = {'name': core.short(line or tool, 60), 't': time.time()}
             j['ev_t'] = time.time()
             main_spec(j, d)
+            tok_main(j, d)
             if line:
                 core.add_log(j, line)
             if tool == 'Monitor' or (tool == 'Bash' and ti.get('run_in_background') and line):
@@ -294,6 +343,7 @@ def main(d):
             j = core.live_job(sid)
             if j:
                 j['tool'] = None
+                tok_main(j, d)
                 if tool not in BG_TOOLS:
                     # this machine sends tool-finished events for every tool: idle time can be told apart
                     # (setup wires PostToolUse for Bash and Monitor only, which says nothing about the others)
@@ -309,6 +359,7 @@ def main(d):
             if j:
                 j['tool'] = None
                 j['ev_t'] = time.time()
+                tok_all(j, d)
                 agents_stopped(j, d, ev)
                 close_orphans(j)
                 bg_stopped(j, d, ev)

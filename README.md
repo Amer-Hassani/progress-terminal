@@ -25,6 +25,8 @@ Commands Claude Code leaves running in the background, and watches it sets up (M
 
 A task without steps shows how long it has been running, how many actions Claude Code took, and what it did last, without a percentage. Downloads and long commands show the size done, the total, the speed and the time left.
 
+Each task also shows the tokens it spent: a TOKENS line with the total, then output, input, cache write and cache read. The main chat (A0) and each agent show their own count, and the top of the terminal shows today's total. The numbers are read from Claude Code's own transcripts on your machine. Cache reads are context read again from the cache, billed at a lower rate, so they make up most of the total.
+
 Finished tasks stay below the running ones, newest first, so you can scroll back over what was done. The newest 50 are kept for 7 days.
 
 The terminal never closes by itself. Close it whenever you like, and the next new task opens it again.
@@ -52,6 +54,7 @@ Everything stays on your machine and nothing is sent anywhere. The only network 
 - the first 60 characters of your prompt, as the task's title
 - the short description Claude Code gives each command, and the names of files it reads or edits (never the commands themselves)
 - the steps and percentages Claude Code reports
+- the token counts of the main chat and of each agent, with how far into each transcript it has read
 - for each background command or watch: its short description, the task id Claude Code gives it, and how it ended; for a watch, the latest line it reported (masked like everything else)
 
 Anything that looks like a password or a token is masked. Only your user can read the folder. To clear the history, delete the `jobs` folder. The view also keeps its estimates in `view-state.json`, so they don't start over when it restarts.

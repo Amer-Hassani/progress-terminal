@@ -318,9 +318,99 @@ def session_title(sid):
     return (s or {}).get('title') or 'Working'
 
 
-def set_session_title(sid, title):
-    _write(os.path.join(SESS, sid + '.json'), {'title': title, 't': time.time()})
+def session(sid):
+    return (_read(os.path.join(SESS, sid + '.json')) if sid else None) or {}
+
+
+def set_session_title(sid, title, **extra):
+    s = {'title': title, 't': time.time()}
+    s.update(extra)
+    _write(os.path.join(SESS, sid + '.json'), s)
 
 
 def add_log(job, text):
     job['log'] = (job.get('log', []) + [time.strftime('%H:%M:%S ') + short(text, 110)])[-6:]
+
+
+# ---- tokens: what every job spent, read from Claude Code's own transcripts ------------------------------------
+# Each answer from the model is written to the transcript with its usage (input, output, cache write, cache read).
+# One answer is written as several lines (one per content block) with the same message id and usage: counted once.
+# Only new bytes are read each time (an offset per file), so a hook never re-reads a long transcript.
+TOK_KEYS = ('input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens')
+TOK_READ_MAX = 8 * 1024 * 1024  # at most this much per read; the rest is read by the next hook
+
+
+def tok_new(off=0):
+    return {'off': int(off or 0), 'sum': [0, 0, 0, 0], 'id': None, 'u': [0, 0, 0, 0]}
+
+
+def file_size(path):
+    try:
+        return os.path.getsize(path)
+    except (OSError, TypeError):
+        return 0
+
+
+def tok_read(path, st, side=None):
+    """Add the usage written to `path` since st['off'] to st. side=False skips agent (sidechain) lines, for the main
+    transcript. True if anything was read."""
+    off = st.get('off', 0)
+    size = file_size(path)
+    if size < off:  # the file was replaced: start again from its end, never count twice
+        st['off'] = size
+        return False
+    if size == off:
+        return False
+    try:
+        with open(path, 'rb') as f:
+            f.seek(off)
+            data = f.read(min(size - off, TOK_READ_MAX))
+    except (OSError, TypeError):
+        return False
+    end = data.rfind(b'\n')
+    if end < 0:
+        if len(data) >= TOK_READ_MAX:  # one enormous line: skip it rather than stall
+            st['off'] = off + len(data)
+        return False
+    for line in data[:end].split(b'\n'):
+        if b'"usage"' not in line or b'"assistant"' not in line:
+            continue
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        m = o.get('message') if isinstance(o, dict) else None
+        u = m.get('usage') if isinstance(m, dict) else None
+        if o.get('type') != 'assistant' or not isinstance(u, dict):
+            continue
+        if side is False and o.get('isSidechain'):
+            continue
+        vals = [int(u[k]) if isinstance(u.get(k), (int, float)) and u[k] > 0 else 0 for k in TOK_KEYS]
+        mid = m.get('id') or o.get('uuid')
+        if mid and mid == st.get('id'):
+            st['u'] = vals  # the same answer again: its last line wins
+        else:
+            st['sum'] = [a + b for a, b in zip(st.get('sum', [0] * 4), st.get('u', [0] * 4))]
+            st['id'], st['u'] = mid, vals
+    st['off'] = off + end + 1
+    return True
+
+
+def tok_of(st):
+    """[input, output, cache write, cache read] for one transcript state."""
+    try:
+        out = [int(a) + int(b) for a, b in zip(st.get('sum'), st.get('u'))]
+        return out if len(out) == 4 else [0, 0, 0, 0]
+    except (AttributeError, TypeError, ValueError):
+        return [0, 0, 0, 0]
+
+
+def job_tokens(job):
+    """The job's tokens: {'main': [4], 'agents': {id: [4]}, 'all': [4]}."""
+    t = job.get('tok') or {}
+    main = tok_of(t.get('main'))
+    agents = {k: tok_of(v) for k, v in (t.get('agents') or {}).items()}
+    total = list(main)
+    for v in agents.values():
+        total = [a + b for a, b in zip(total, v)]
+    return {'main': main, 'agents': agents, 'all': total}
