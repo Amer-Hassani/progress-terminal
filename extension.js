@@ -113,7 +113,8 @@ function openView(force) {
   if (viewRunning()) {
     if (ownView()) { if (force) term.show(true); return; }
     // A new job seen in the window you are using, or the Show command, brings the view to this window.
-    if (force || (vscode.window.state.focused && claim())) moveViewHere();
+    // Show also takes opening.lock, so another window's timer cannot open a view while this move runs.
+    if (force ? (claim(), true) : (vscode.window.state.focused && claim())) moveViewHere();
     return;
   }
   if (!force && !claim()) return;
