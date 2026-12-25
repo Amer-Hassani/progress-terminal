@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.15
+
+- The Progress terminal no longer goes missing. Only one view runs on a machine, and if it was left in a terminal you could not see (another VS Code window, or a window that was reloaded or closed), no window opened it again. Now a new task in the window you are using, or the Show command, moves the view to that window. Only this extension's own view.py is ever stopped, and a window you are not using never takes it away.
+- A view whose terminal nobody reads any more stops within a second when asked, and gives its lock back. Before, it could hang on exit and block the view for every window until the Mac restarted.
+
 ## 0.1.14
 
 - Tokens. Every task shows a TOKENS line: the total it spent, then output, input, cache write and cache read. The main chat (A0) and every agent show their own count on their row, the folded "agents done" line shows what the finished agents spent, and the top of the terminal shows today's total. The numbers come from Claude Code's own transcripts on your machine: each answer is counted once, only new lines are read, and an agent you message again in a later task is not counted twice.

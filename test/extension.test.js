@@ -71,6 +71,45 @@ Module._load = function (req, ...rest) { return req === 'vscode' ? fake : origLo
   await sleep(1300);
   ok('a dropped request file never runs anything', !fs.existsSync(path.join(home, 'PWNED')) && terminals.length === 2);
 
+  // The one view is stuck somewhere nobody sees it (another window, or one that was reloaded or closed).
+  const { spawn } = require('child_process');
+  const PY = ['/opt/homebrew/bin/python3', '/usr/local/bin/python3', '/usr/bin/python3'].find((p) => fs.existsSync(p)) || 'python3';
+  const stubborn = () => spawn(PY, ['-c', 'import signal,time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\ntime.sleep(60)',
+    path.join(data, 'view.py')], { stdio: 'ignore' }); // looks like our view.py, ignores SIGTERM like the old hang
+  const lockTo = (pid) => fs.writeFileSync(path.join(data, 'view.lock'), String(pid));
+  const freeClaim = () => { try { fs.unlinkSync(path.join(data, 'opening.lock')); } catch { /* none */ } };
+  const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const gone = (t) => { t.exitStatus = { code: 0 }; };
+
+  gone(terminals[terminals.length - 1]);
+  let v = stubborn(); await sleep(300); lockTo(v.pid); freeClaim();
+  job('d');
+  await sleep(4000);
+  ok('view hung elsewhere: a new job in this window stops it (by force) and opens it here',
+    !isAlive(v.pid) && terminals.length === 3, `alive=${isAlive(v.pid)} terms=${terminals.length}`);
+
+  lockTo(process.pid); freeClaim(); // the lock points at a live process that is NOT our view
+  gone(terminals[2]);
+  job('e');
+  await sleep(1500);
+  ok('never stops a process that is not its own view.py', isAlive(process.pid) && terminals.length === 3);
+
+  v = stubborn(); await sleep(300); lockTo(v.pid); freeClaim();
+  fake.window.state.focused = false;
+  job('f');
+  await sleep(2500);
+  ok('a window you are not using never takes the view away', isAlive(v.pid) && terminals.length === 3);
+  fake.window.state.focused = true;
+  fake.commands['progressTerminal.show']();
+  await sleep(4000);
+  ok('Show brings the view to this window', !isAlive(v.pid) && terminals.length === 4);
+
+  v = stubborn(); await sleep(300); lockTo(v.pid); freeClaim(); // this window's own view is open: keep it
+  job('g');
+  await sleep(1500);
+  ok('the view in this window stays as it is', isAlive(v.pid) && terminals.length === 4);
+  v.kill('SIGKILL');
+
   const src = fs.readFileSync(path.join(root, 'extension.js'), 'utf8');
   ok('extension.js has exactly one createTerminal call', (src.match(/createTerminal\(/g) || []).length === 1);
 

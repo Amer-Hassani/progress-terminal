@@ -48,10 +48,10 @@ def unlock():
         pass
 
 
-def restore():
+def restore(when=termios.TCSADRAIN):
     if _tty:
         try:
-            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, _tty)
+            termios.tcsetattr(sys.stdin.fileno(), when, _tty)
         except termios.error:
             pass
     sys.stdout.write('\033[?25h\033[?1049l')
@@ -59,8 +59,16 @@ def restore():
 
 
 def quit_(*_):
-    restore()
+    # Give the lock back first, then tidy the terminal. A terminal nobody reads any more (its VS Code
+    # window was reloaded or closed) blocks that tidy-up for ever, so the process ends after 1 s anyway;
+    # otherwise a hung view keeps the one-view lock and no window can show progress again.
     unlock()
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.alarm(1)
+    try:
+        restore(termios.TCSANOW)
+    except Exception:
+        pass
     os._exit(0)
 
 

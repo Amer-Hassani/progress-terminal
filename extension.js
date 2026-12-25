@@ -7,6 +7,7 @@ const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
 const setup = require('./setup');
+const { execFileSync } = require('child_process');
 
 let seen = new Set();
 let term = null;
@@ -52,10 +53,54 @@ function claim() {
   try { fs.writeFileSync(f, String(process.pid), { flag: 'wx', mode: 0o600 }); return true; } catch { return false; }
 }
 
+function viewPid() {
+  try { return parseInt(fs.readFileSync(path.join(dataDir, 'view.lock'), 'utf8'), 10) || 0; } catch { return 0; }
+}
+
+// This window's own Progress terminal, still open.
+function ownView() { return !!term && term.exitStatus === undefined; }
+
+// Only a process that really is this extension's view.py is ever stopped (a stale lock can point at a reused id).
+function isOurView(pid) {
+  try {
+    return execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000 })
+      .includes(path.join(dataDir, 'view.py'));
+  } catch { return false; }
+}
+
+// The one view runs somewhere nobody sees it: another window, or a window that was reloaded or closed
+// (its terminal can live on in VS Code's terminal host). Stop it, by force if it does not stop in 2 s
+// (an older view.py can hang on exit), then open it here.
+function moveViewHere() {
+  const pid = viewPid();
+  if (!isOurView(pid)) return;
+  try { process.kill(pid, 'SIGTERM'); } catch { /* gone already */ }
+  const t0 = Date.now();
+  let forced = false;
+  const wait = () => {
+    if (!alive(pid)) { createView(); return; }
+    if (!forced && Date.now() - t0 > 2000) {
+      forced = true;
+      if (isOurView(pid)) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
+    }
+    if (Date.now() - t0 < 4000) setTimeout(wait, 100);
+  };
+  wait();
+}
+
 function openView(force) {
   if (!fs.existsSync(path.join(dataDir, 'view.py'))) return;
-  if (viewRunning()) { if (force && term) term.show(true); return; }
+  if (viewRunning()) {
+    if (ownView()) { if (force) term.show(true); return; }
+    // A new job seen in the window you are using, or the Show command, brings the view to this window.
+    if (force || (vscode.window.state.focused && claim())) moveViewHere();
+    return;
+  }
   if (!force && !claim()) return;
+  createView();
+}
+
+function createView() {
   term = vscode.window.createTerminal({
     name: 'Progress',
     shellPath: python(),
