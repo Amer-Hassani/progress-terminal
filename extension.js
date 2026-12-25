@@ -71,19 +71,23 @@ function isOurView(pid) {
 // The one view runs somewhere nobody sees it: another window, or a window that was reloaded or closed
 // (its terminal can live on in VS Code's terminal host). Stop it, by force if it does not stop in 2 s
 // (an older view.py can hang on exit), then open it here.
+let moving = false; // one move at a time: a second Show during the wait must not open a second view
+
 function moveViewHere() {
+  if (moving) return;
   const pid = viewPid();
   if (!isOurView(pid)) return;
+  moving = true;
   try { process.kill(pid, 'SIGTERM'); } catch { /* gone already */ }
   const t0 = Date.now();
   let forced = false;
   const wait = () => {
-    if (!alive(pid)) { createView(); return; }
+    if (!alive(pid)) { moving = false; createView(); return; }
     if (!forced && Date.now() - t0 > 2000) {
       forced = true;
       if (isOurView(pid)) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
     }
-    if (Date.now() - t0 < 4000) setTimeout(wait, 100);
+    if (Date.now() - t0 < 4000) setTimeout(wait, 100); else moving = false;
   };
   wait();
 }

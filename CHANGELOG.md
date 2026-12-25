@@ -4,6 +4,7 @@
 
 - The Progress terminal no longer goes missing. Only one view runs on a machine, and if it was left in a terminal you could not see (another VS Code window, or a window that was reloaded or closed), no window opened it again. Now a new task in the window you are using, or the Show command, moves the view to that window. Only this extension's own view.py is ever stopped, and a window you are not using never takes it away.
 - A view whose terminal nobody reads any more stops within a second when asked, and gives its lock back. Before, it could hang on exit and block the view for every window until the Mac restarted.
+- A view that cannot draw for 10 seconds (its terminal is no longer read) now ends by itself and frees the lock, without waiting for anything else.
 
 ## 0.1.14
 

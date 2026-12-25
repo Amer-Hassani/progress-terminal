@@ -72,6 +72,16 @@ def quit_(*_):
     os._exit(0)
 
 
+STUCK_AFTER = 10  # seconds one frame may take to reach the terminal
+
+
+def stuck_(*_):
+    # A frame could not be written for STUCK_AFTER s: nobody reads this terminal any more (its window was
+    # reloaded or closed). End now and give the lock back, so the next window can show the view.
+    unlock()
+    os._exit(0)
+
+
 def bar(real, w, done, moving=False, shown=None):
     """Real part solid, the estimate on top of it lighter (▓), the rest empty. Nothing moves inside a bar."""
     if done:
@@ -699,8 +709,11 @@ def main():
     if sys.stdin.isatty():
         _tty = termios.tcgetattr(sys.stdin.fileno())
         tty.setcbreak(sys.stdin.fileno())
+    signal.signal(signal.SIGALRM, stuck_)
+    signal.alarm(STUCK_AFTER)
     sys.stdout.write('\033[?1049h\033[?25l\033[2J')
     sys.stdout.flush()
+    signal.alarm(0)
     atexit.register(restore)
     offset, last, next_draw = 0, None, 0.0
     last_key = 0.0
@@ -764,8 +777,10 @@ def main():
         txt = '\033[H' + ''.join(l + '\033[K\n' for l in shown) + '\033[J' + \
               '\033[%d;1H' % rows + D + hint[:cols - 1] + R0 + '\033[K'
         if txt != last:
+            signal.alarm(STUCK_AFTER)
             sys.stdout.write(txt)
             sys.stdout.flush()
+            signal.alarm(0)
             last = txt
         wait = max(0.05, 1 - (time.time() % 1) + 0.02)
         dl, dp, jump = read_keys(wait)

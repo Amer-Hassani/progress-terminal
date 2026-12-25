@@ -42,10 +42,11 @@ t0 = time.time()
 while not os.path.exists(lock) and time.time() - t0 < 5:
     time.sleep(0.05)
 time.sleep(2.5)  # it draws, fills the unread terminal and blocks
-os.kill(pid, signal.SIGTERM)
 t1 = time.time()
+if sys.argv[2] == 'term':
+    os.kill(pid, signal.SIGTERM)
 gone = False
-while time.time() - t1 < 4:
+while time.time() - t1 < float(sys.argv[3]):
     if os.waitpid(pid, os.WNOHANG)[0]:
         gone = True
         break
@@ -56,10 +57,16 @@ if not gone:
     os.waitpid(pid, 0)
 print('gone=%s took=%.2f lock=%s' % (gone, took, os.path.exists(lock)))
 `;
-const r = spawnSync(PY, ['-I', '-c', DRIVER, home], { env: { PROGRESS_HOME: home, PATH: process.env.PATH }, encoding: 'utf8', timeout: 20000 });
-const out = (r.stdout || '').trim();
-const m = out.match(/gone=(\w+) took=([\d.]+) lock=(\w+)/);
-ok('a view stuck on an unread terminal stops within 2 s of SIGTERM', m && m[1] === 'True' && parseFloat(m[2]) < 2, out + (r.stderr || ''));
+const run = (mode, wait) => {
+  const r = spawnSync(PY, ['-I', '-c', DRIVER, home, mode, String(wait)], { env: { PROGRESS_HOME: home, PATH: process.env.PATH }, encoding: 'utf8', timeout: 40000 });
+  const out = (r.stdout || '').trim();
+  return [out.match(/gone=(\w+) took=([\d.]+) lock=(\w+)/), out + (r.stderr || '')];
+};
+let [m, out] = run('term', 4);
+ok('a view stuck on an unread terminal stops within 2 s of SIGTERM', m && m[1] === 'True' && parseFloat(m[2]) < 2, out);
+ok('and gives the one-view lock back', m && m[3] === 'False', out);
+[m, out] = run('none', 15);
+ok('with no signal at all, a view stuck on an unread terminal ends itself within ~12 s', m && m[1] === 'True' && parseFloat(m[2]) < 12, out);
 ok('and gives the one-view lock back', m && m[3] === 'False', out);
 
 console.log(`--- ${pass} passed, ${fail} failed`);

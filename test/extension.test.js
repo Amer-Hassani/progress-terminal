@@ -104,10 +104,18 @@ Module._load = function (req, ...rest) { return req === 'vscode' ? fake : origLo
   await sleep(4000);
   ok('Show brings the view to this window', !isAlive(v.pid) && terminals.length === 4);
 
+  gone(terminals[3]);
+  v = stubborn(); await sleep(300); lockTo(v.pid); freeClaim();
+  fake.commands['progressTerminal.show']();
+  await sleep(500);
+  fake.commands['progressTerminal.show'](); // pressed again while the old view is still being stopped
+  await sleep(4000);
+  ok('Show twice during a move: exactly one new terminal', !isAlive(v.pid) && terminals.length === 5, `terms=${terminals.length}`);
+
   v = stubborn(); await sleep(300); lockTo(v.pid); freeClaim(); // this window's own view is open: keep it
   job('g');
   await sleep(1500);
-  ok('the view in this window stays as it is', isAlive(v.pid) && terminals.length === 4);
+  ok('the view in this window stays as it is', isAlive(v.pid) && terminals.length === 5);
   v.kill('SIGKILL');
 
   const src = fs.readFileSync(path.join(root, 'extension.js'), 'utf8');
