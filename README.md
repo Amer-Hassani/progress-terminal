@@ -29,7 +29,7 @@ Each task also shows the tokens it spent: a TOKENS line with the total, then out
 
 Finished tasks stay below the running ones, newest first, so you can scroll back over what was done. The newest 50 are kept for 7 days.
 
-The terminal never closes by itself. Close it whenever you like, and the next new task opens it again.
+Close the terminal whenever you like, and the next new task opens it again. It only ends by itself if VS Code stops reading it (for example its window was closed), so another window can show it.
 
 ## Set up
 

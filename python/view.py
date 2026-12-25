@@ -1,5 +1,6 @@
 """Live progress screen: running jobs on top, everything finished below as history, redrawn every second.
-Opened by the VS Code extension without taking keyboard focus. It never closes by itself: only you close it.
+Opened by the VS Code extension without taking keyboard focus. You close it; it also ends when asked to, or when
+its terminal has stopped taking output for 10 s (nobody reads it any more), so another window can open it.
 Scroll with the mouse wheel, the arrow keys, Page Up/Down, Home/End. Python 3.9+.
 """
 import atexit
@@ -709,6 +710,9 @@ def main():
     if sys.stdin.isatty():
         _tty = termios.tcgetattr(sys.stdin.fileno())
         tty.setcbreak(sys.stdin.fileno())
+        a = termios.tcgetattr(sys.stdin.fileno())
+        a[0] &= ~termios.IXON  # Ctrl-S must not freeze the output (that would look like a terminal nobody reads)
+        termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, a)
     signal.signal(signal.SIGALRM, stuck_)
     signal.alarm(STUCK_AFTER)
     sys.stdout.write('\033[?1049h\033[?25l\033[2J')

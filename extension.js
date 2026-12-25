@@ -61,17 +61,22 @@ function viewPid() {
 function ownView() { return !!term && term.exitStatus === undefined; }
 
 // Only a process that really is this extension's view.py is ever stopped (a stale lock can point at a reused id).
+// view.py restarts itself under its real path after an update, so a symlinked data folder is matched both ways.
 function isOurView(pid) {
+  const want = [path.join(dataDir, 'view.py')];
+  try { want.push(fs.realpathSync(want[0])); } catch { /* no file */ }
   try {
-    return execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000 })
-      .includes(path.join(dataDir, 'view.py'));
+    const cmd = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000 });
+    return want.some((w) => cmd.includes(w));
   } catch { return false; }
 }
 
 // The one view runs somewhere nobody sees it: another window, or a window that was reloaded or closed
 // (its terminal can live on in VS Code's terminal host). Stop it, by force if it does not stop in 2 s
 // (an older view.py can hang on exit), then open it here.
-let moving = false; // one move at a time: a second Show during the wait must not open a second view
+// One move at a time. It lasts until the new view has written its lock (or 3 s), so a second Show or a
+// new job while the new view is starting cannot open a second one.
+let moving = false;
 
 function moveViewHere() {
   if (moving) return;
@@ -82,7 +87,7 @@ function moveViewHere() {
   const t0 = Date.now();
   let forced = false;
   const wait = () => {
-    if (!alive(pid)) { moving = false; createView(); return; }
+    if (!alive(pid)) { createView(); settle(pid); return; }
     if (!forced && Date.now() - t0 > 2000) {
       forced = true;
       if (isOurView(pid)) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
@@ -92,8 +97,19 @@ function moveViewHere() {
   wait();
 }
 
+function settle(oldPid) {
+  const t0 = Date.now();
+  const check = () => {
+    const p = viewPid();
+    if ((p && p !== oldPid && alive(p)) || Date.now() - t0 > 3000) moving = false;
+    else setTimeout(check, 100);
+  };
+  check();
+}
+
 function openView(force) {
   if (!fs.existsSync(path.join(dataDir, 'view.py'))) return;
+  if (moving) return;
   if (viewRunning()) {
     if (ownView()) { if (force) term.show(true); return; }
     // A new job seen in the window you are using, or the Show command, brings the view to this window.

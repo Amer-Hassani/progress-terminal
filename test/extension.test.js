@@ -9,7 +9,10 @@ let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) { pass++; console.log(`PASS ${name}`); } else { fail++; console.log(`FAIL ${name} ${extra}`); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-ext-'));
+// HOME is reached through a symlink with a different name, like a linked ~/.claude, so real paths differ
+const homeReal = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-ext-real-'));
+const home = homeReal.replace('pt-ext-real-', 'pt-ext-link-');
+fs.symlinkSync(homeReal, home);
 process.env.HOME = home;
 os.homedir = () => home;
 const terminals = [], infos = [], state = new Map();
@@ -112,10 +115,38 @@ Module._load = function (req, ...rest) { return req === 'vscode' ? fake : origLo
   await sleep(4000);
   ok('Show twice during a move: exactly one new terminal', !isAlive(v.pid) && terminals.length === 5, `terms=${terminals.length}`);
 
+  await sleep(1500); // let the previous move settle (3 s after its new view opened)
+  // Show, the old view dies, and 150 ms later a second Show and a new job arrive while the new view is starting.
+  gone(terminals[terminals.length - 1]);
+  const quick = () => spawn(PY, ['-c', 'import time\ntime.sleep(60)', path.join(data, 'view.py')], { stdio: 'ignore' });
+  let q = quick(); await sleep(300); lockTo(q.pid); freeClaim();
+  let before = terminals.length;
+  fake.commands['progressTerminal.show']();
+  for (let i = 0; i < 40 && isAlive(q.pid); i++) await sleep(25);
+  await sleep(150);
+  fs.unlinkSync(path.join(data, 'view.lock')); // the old lock is gone, the new view has not written one yet
+  fake.commands['progressTerminal.show']();
+  job('h');
+  await sleep(1500);
+  ok('second Show or a new job while the new view starts: still one new terminal', terminals.length === before + 1, `new=${terminals.length - before}`);
+  await sleep(2000); // the 3 s settle window passes
+
+  // the data folder reached through a symlink: view.py runs under its real path after an update
+  gone(terminals[terminals.length - 1]);
+  const real = fs.realpathSync(data);
+  q = spawn(PY, ['-c', 'import time\ntime.sleep(60)', path.join(real, 'view.py')], { stdio: 'ignore' });
+  await sleep(300); lockTo(q.pid); freeClaim();
+  before = terminals.length;
+  fake.commands['progressTerminal.show']();
+  await sleep(1500);
+  ok('a view running under the real path of a symlinked folder is still moved', real !== data && !isAlive(q.pid) && terminals.length === before + 1,
+    `real=${real} data=${data} alive=${isAlive(q.pid)}`);
+  await sleep(3200);
+
   v = stubborn(); await sleep(300); lockTo(v.pid); freeClaim(); // this window's own view is open: keep it
   job('g');
   await sleep(1500);
-  ok('the view in this window stays as it is', isAlive(v.pid) && terminals.length === 5);
+  ok('the view in this window stays as it is', isAlive(v.pid) && terminals.length === 7);
   v.kill('SIGKILL');
 
   const src = fs.readFileSync(path.join(root, 'extension.js'), 'utf8');
